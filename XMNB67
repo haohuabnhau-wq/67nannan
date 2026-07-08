@@ -1,0 +1,352 @@
+-- ========================================
+-- ⚠ 已删除：设备码白名单验证（无验证版）
+-- ========================================
+
+-- ==============================
+-- 基础服务
+-- ==============================
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local player = LocalPlayer
+
+local TeleportService = game:GetService("TeleportService")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local HttpService = game:GetService("HttpService")
+
+repeat task.wait() until game:IsLoaded()
+
+local character = player.Character or player.CharacterAdded:Wait()
+local HumanoidRootPart = character:WaitForChild("HumanoidRootPart")
+local humanoid = character:WaitForChild("Humanoid")
+
+local Signal = require(ReplicatedStorage.devv).load("Signal")
+local item = require(ReplicatedStorage.devv).load("v3item")
+
+-- ==============================
+-- 查找装备ID
+-- ==============================
+local function findItemIdByName(name)
+    for _, v in pairs(item.inventory.items) do
+        if v.name == name then
+            return v.guid
+        end
+    end
+    return nil
+end
+
+local fistsId = findItemIdByName("Fists")
+
+-- ==============================
+-- 自动装备拳头
+-- ==============================
+local autoEquipFistsEnabled = true
+
+if autoEquipFistsEnabled then
+    RunService.Heartbeat:Connect(function()
+        if LocalPlayer.Character then
+            local humanoid = LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
+            if humanoid and fistsId then
+                pcall(function()
+                    Signal.FireServer("equip", fistsId)
+                end)
+            end
+        end
+    end)
+end
+
+-- ==============================
+-- 数据统计
+-- ==============================
+local stats = {
+    totalItems = 0,
+    moneyPrinters = 0,
+    serverHops = 0
+}
+
+local dataKey = "DE_ohio" .. player.UserId
+local successLoad, savedData = pcall(function()
+    return HttpService:JSONDecode(readfile(dataKey))
+end)
+
+if successLoad and savedData then
+    stats = savedData
+end
+
+local function saveStats()
+    pcall(function()
+        writefile(dataKey, HttpService:JSONEncode(stats))
+    end)
+end
+
+-- ==============================
+-- 右下角 UI（光效边框）
+-- ==============================
+local CoreGui = game:GetService("CoreGui")
+local ScreenGui = Instance.new("ScreenGui", CoreGui)
+
+local MainFrame = Instance.new("Frame", ScreenGui)
+MainFrame.AnchorPoint = Vector2.new(1, 1)
+MainFrame.Position = UDim2.new(1, 200, 1, 200)
+MainFrame.Size = UDim2.new(0, 240, 0, 120)
+MainFrame.BackgroundColor3 = Color3.fromRGB(15, 15, 15)
+MainFrame.BackgroundTransparency = 0.05
+
+local MainCorner = Instance.new("UICorner", MainFrame)
+MainCorner.CornerRadius = UDim.new(0, 60)
+
+local BorderFrame = Instance.new("Frame", MainFrame)
+BorderFrame.Size = UDim2.new(1, 0, 1, 0)
+BorderFrame.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+BorderFrame.ClipsDescendants = true
+
+local BorderCorner = Instance.new("UICorner", BorderFrame)
+BorderCorner.CornerRadius = UDim.new(0, 60)
+
+local BorderGradient = Instance.new("UIGradient", BorderFrame)
+BorderGradient.Color = ColorSequence.new({
+    ColorSequenceKeypoint.new(0.0, Color3.fromRGB(0,120,255)),
+    ColorSequenceKeypoint.new(0.25, Color3.fromRGB(255,0,0)),
+    ColorSequenceKeypoint.new(0.5, Color3.fromRGB(255,165,0)),
+    ColorSequenceKeypoint.new(0.75, Color3.fromRGB(128,0,128)),
+    ColorSequenceKeypoint.new(1.0, Color3.fromRGB(255,105,180))
+})
+
+TweenService:Create(
+    BorderGradient,
+    TweenInfo.new(4, Enum.EasingStyle.Linear, Enum.EasingDirection.InOut, -1),
+    {Rotation = 360}
+):Play()
+
+local InnerFrame = Instance.new("Frame", MainFrame)
+InnerFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+InnerFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+InnerFrame.Size = UDim2.new(0.95, 0, 0.9, 0)
+InnerFrame.BackgroundColor3 = Color3.fromRGB(10, 10, 10)
+
+local InnerCorner = Instance.new("UICorner", InnerFrame)
+InnerCorner.CornerRadius = UDim.new(0, 55)
+
+local StatsLabel = Instance.new("TextLabel", InnerFrame)
+StatsLabel.Size = UDim2.new(1, 0, 1, 0)
+StatsLabel.BackgroundTransparency = 1
+StatsLabel.TextColor3 = Color3.fromRGB(255,255,255)
+StatsLabel.Font = Enum.Font.GothamBold
+StatsLabel.TextSize = 14
+StatsLabel.RichText = true
+StatsLabel.TextWrapped = true
+
+TweenService:Create(
+    MainFrame,
+    TweenInfo.new(0.8, Enum.EasingStyle.Back, Enum.EasingDirection.Out),
+    {Position = UDim2.new(1, -20, 1, -20)}
+):Play()
+
+-- ==============================
+-- UI更新
+-- ==============================
+local function updateUI()
+    local currentPlayers = #Players:GetPlayers()
+    StatsLabel.Text =
+        "ranran NB\n" ..
+        "拾取次数PICK UP: " .. stats.moneyPrinters .. "\n" ..
+        "换服次数SAVED SERVERS: " .. stats.serverHops .. "\n" ..
+        "服务器人数SERVERS COUNT: " .. currentPlayers
+    saveStats()
+end
+
+updateUI()
+
+-- ==============================
+-- 换服务器
+-- ==============================
+local currentJobId = game.JobId
+
+local function getServers()
+    local ok, data = pcall(function()
+        return HttpService:JSONDecode(
+            game:HttpGet(
+                "https://games.roblox.com/v1/games/" ..
+                game.PlaceId ..
+                "/servers/Public?limit=100"
+            )
+        )
+    end)
+
+    if ok and data and data.data then
+        local list = {}
+        for _, server in ipairs(data.data) do
+            if server.id ~= currentJobId and server.playing < server.maxPlayers then
+                table.insert(list, server)
+            end
+        end
+        return list
+    end
+
+    return {}
+end
+
+local function hopServer()
+    stats.serverHops += 1
+    updateUI()
+
+    local servers = getServers()
+    if #servers > 0 then
+        local s = servers[math.random(1, #servers)]
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, s.id)
+    end
+end
+
+task.spawn(function()
+    while task.wait(1) do
+        hopServer()
+    end
+end)
+
+-- ==============================
+-- 自动拾取物品
+-- ==============================
+local forbiddenZoneCenter = Vector3.new(352.884, 13.0287, -1353.0539)
+local forbiddenRadius = 80
+
+local targetItems = {
+    "Money Printer",
+    "Blue Candy Cane",
+    "Bunny Balloon",
+    "Ghost Balloon",
+    "Clover Balloon",
+    "Bat Balloon",
+    "Gold Clover Balloon",
+    "Golden Rose",
+    "Black Rose",
+    "Heart Balloon",
+    "Diamond Ring",
+    "Void Gem",
+    "Dark Matter Gem",
+    "Rollie",
+    "NextBot Grenade",
+    "Nuclear Missile Launcher",
+    "Suitcase Nuke",
+    "Helicopter",
+    "Trident",
+    "Golden Cup",
+    "One Dollar Ballon"
+}
+
+local collectedItems = {}
+local scriptStartTime = os.time()
+
+local function timeout()
+    return os.time() - scriptStartTime >= 30
+end
+
+local function AutoPick()
+    local last = os.time()
+
+    while task.wait(0.01) do
+        if timeout() then
+            hopServer()
+            break
+        end
+
+        local found = false
+
+        local ent = workspace:FindFirstChild("Game")
+        if ent then
+            ent = ent:FindFirstChild("Entities")
+            if ent then
+                ent = ent:FindFirstChild("ItemPickup")
+            end
+        end
+
+        if ent then
+            for _, folder in pairs(ent:GetChildren()) do
+                for _, item in pairs(folder:GetChildren()) do
+                    if item:IsA("Part") or item:IsA("MeshPart") then
+                        local pos = item.Position
+                        if (pos - forbiddenZoneCenter).Magnitude < forbiddenRadius then
+                            continue
+                        end
+
+                        for _, p in pairs(item:GetChildren()) do
+                            if p:IsA("ProximityPrompt") then
+                                for _, name in pairs(targetItems) do
+                                    if p.ObjectText == name then
+                                        found = true
+                                        last = os.time()
+
+                                        p.RequiresLineOfSight = false
+                                        p.HoldDuration = 0
+
+                                        HumanoidRootPart.CFrame = CFrame.new(pos)
+                                        fireproximityprompt(p, 10)
+
+                                        local start = tick()
+                                        while item.Parent and tick() - start < 2 do
+                                            HumanoidRootPart.CFrame = CFrame.new(pos)
+                                            fireproximityprompt(p, 10)
+                                            task.wait()
+                                        end
+
+                                        if not collectedItems[item] then
+                                            collectedItems[item] = true
+                                            stats.totalItems += 1
+                                            if name == "Money Printer" then
+                                                stats.moneyPrinters += 1
+                                            end
+                                            updateUI()
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+
+        if not found and os.time() - last >= 1 then
+            hopServer()
+            break
+        end
+    end
+end
+
+AutoPick()
+
+-- ========================================
+-- 自动买甲 + 自动穿甲
+-- ========================================
+local devv2 = require(ReplicatedStorage.devv)
+local Signal2 = devv2.load("Signal")
+local item2 = devv2.load("v3item")
+
+local targetArmor = "Light Vest"
+local autojia = true
+
+task.spawn(function()
+    while autojia do
+        task.wait(0.05)
+
+        pcall(function()
+            Signal2.InvokeServer("attemptPurchase", targetArmor)
+        end)
+
+        for _, v in next, item2.inventory.items do
+            if v.name == targetArmor then
+                local armorGuid = v.guid
+                local currentArmor = LocalPlayer:GetAttribute("armor")
+
+                if not currentArmor or currentArmor <= 0 then
+                    pcall(function()
+                        Signal2.FireServer("equip", armorGuid)
+                        Signal2.FireServer("useConsumable", armorGuid)
+                        Signal2.FireServer("removeItem", armorGuid)
+                    end)
+                end
+                break
+            end
+        end
+    end
+end)
